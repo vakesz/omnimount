@@ -15,7 +15,7 @@ set -euo pipefail
 # shellcheck source=l10n.sh
 . "$(cd "$(dirname "$0")" && pwd)/l10n.sh"
 
-E2FSPROGS_VERSION="${E2FSPROGS_VERSION:-1.47.3}"
+E2FSPROGS_VERSION="${E2FSPROGS_VERSION:-1.47.4}"
 BACKEND="${BACKEND:-fuse-t}"
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 VENDOR_BIN="${E2FSPROGS_OUTPUT_DIR:-$REPO_DIR/vendor/bin}"
@@ -99,9 +99,10 @@ else
             "https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v$E2FSPROGS_VERSION/$TARBALL"
         mv "$TARBALL.part" "$TARBALL"
     fi
-    # SHA-256 de la versión por defecto, de sha256sums.asc que kernel.org
-    # publica junto a esa release (.../tytso/e2fsprogs/v1.47.3/sha256sums.asc).
+    # SHA-256 de sha256sums.asc, que kernel.org publica junto a cada release
+    # (.../tytso/e2fsprogs/v<versión>/sha256sums.asc).
     case "$E2FSPROGS_VERSION" in
+    1.47.4) EXPECTED_SHA256=fd5bf388cbdbe006a3d3b318d983b2948382440acc85a87f1e7d108653e8db0b ;;
     1.47.3) EXPECTED_SHA256=857e6ef800feaa2bb4578fbc810214be5d3c88b072ea53c5384733a965737329 ;;
     *) EXPECTED_SHA256="" ;;
     esac
@@ -160,7 +161,9 @@ static int op_getxattr_darwin(const char *path, const char *key, char *value,
 
 """
 anchor = "static struct fuse_operations fs_ops = {"
-assert anchor in src, os.environ["OM_MISSING_FS_OPS"]
+assert src.count(anchor) == 1, os.environ["OM_MISSING_FS_OPS"]
+for entry in (".setxattr = op_setxattr,", ".getxattr = op_getxattr,"):
+    assert src.count(entry) == 1, os.environ["OM_MISSING_FS_OPS"]
 src = src.replace(anchor, wrappers + anchor)
 src = src.replace(".setxattr = op_setxattr,", """#if FUSE_VERSION < FUSE_MAKE_VERSION(3, 0)
 	.setxattr = op_setxattr_darwin,
@@ -184,28 +187,62 @@ OM_MISSING_ANCHOR=$(t sh.buildFuse.missingAnchor)
 python3 - misc/fuse2fs.c <<'PY'
 import os
 import pathlib
+import re
 import sys
 
 path = pathlib.Path(sys.argv[1])
 src = path.read_text()
 marker = "/* Omnimount: read-only means no writes to the backing device. */"
-anchor = "\tfuse_opt_parse(&args, &fctx, fuse2fs_opts, fuse2fs_opt_proc);"
+# 1.47.3: "\tfuse_opt_parse(...);"
+# 1.47.4: "\tret = fuse_opt_parse(...);\n\tif (ret)\n\t\texit(1);"
+anchor = re.compile(
+    r"^\t(?:ret = )?fuse_opt_parse\(&args, &fctx, fuse2fs_opts, fuse2fs_opt_proc\);\n"
+    r"(?:\tif \(ret\)\n\t\texit\(1\);\n)?",
+    re.MULTILINE)
 if marker not in src:
-    assert src.count(anchor) == 1, os.environ["OM_MISSING_ANCHOR"]
-    src = src.replace(anchor, anchor + """
-
+    matches = list(anchor.finditer(src))
+    assert len(matches) == 1, os.environ["OM_MISSING_ANCHOR"]
+    end = matches[0].end()
+    src = src[:end] + """
 	/* Omnimount: read-only means no writes to the backing device. */
 	if (fctx.ro) {
 		flags &= ~EXT2_FLAG_RW;
 		/* A dirty journal must not be replayed onto a read-only image. */
 		fctx.norecovery = 1;
 	}
-""")
+""" + src[end:]
     path.write_text(src)
     print(os.environ["OM_PATCH_APPLIED"])
 else:
     print(os.environ["OM_PATCH_ALREADY"])
 PY
+
+# 1.47.4 añade "case EUCLEAN:" junto a "case EIO:"; macOS no define EUCLEAN,
+# fuse2fs.c lo define como EIO y clang rechaza el case duplicado. Mismo
+# arreglo que el commit upstream 5a65782e (aún sin release). Las versiones
+# sin ese case (1.47.3) no se tocan.
+if grep -q '^	case EUCLEAN:$' misc/fuse2fs.c; then
+    t sh.buildFuse.eucleanPatch
+    export OM_MISSING_EUCLEAN
+    OM_MISSING_EUCLEAN=$(t sh.buildFuse.missingEuclean)
+    python3 - misc/fuse2fs.c <<'PY'
+import os
+import pathlib
+import re
+import sys
+
+path = pathlib.Path(sys.argv[1])
+src = path.read_text()
+guarded = "#if EUCLEAN != EIO\n\tcase EUCLEAN:\n#endif\n"
+if guarded in src:
+    print(os.environ["OM_PATCH_ALREADY"])
+    sys.exit(0)
+site = re.compile(r"^\tcase EUCLEAN:\n", re.MULTILINE)
+assert len(site.findall(src)) == 1, os.environ["OM_MISSING_EUCLEAN"]
+path.write_text(site.sub(lambda _: guarded, src))
+print(os.environ["OM_PATCH_APPLIED"])
+PY
+fi
 
 # Ejecuta un paso de la compilación guardando su salida en un log; si falla,
 # muestra el final del log. Todos los pasos siguen siendo fatales, como antes.

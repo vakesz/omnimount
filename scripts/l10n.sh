@@ -81,6 +81,8 @@ sh.buildNtfs.downloading	==> Downloading ntfs-3g %@	==> Descargando ntfs-3g %@
 sh.buildNtfs.noConfigure	ERROR: ntfs-3g source has no configure: %@	ERROR: fuente ntfs-3g sin configure: %@
 sh.buildNtfs.noPkgConfig	ERROR: pkg-config is not installed (brew install pkg-config).	ERROR: pkg-config no está instalado (brew install pkg-config).
 sh.buildNtfs.noFuseTPc	ERROR: pkg-config cannot find fuse-t.pc (expected in /usr/local/lib/pkgconfig). Reinstall FUSE-T.	ERROR: pkg-config no encuentra fuse-t.pc (debería estar en /usr/local/lib/pkgconfig). Reinstala FUSE-T.
+sh.buildNtfs.badChecksum	ERROR: SHA-256 mismatch for %@ (expected %@, got %@); file removed.	ERROR: SHA-256 no coincide para %@ (esperado %@, obtenido %@); fichero eliminado.
+sh.buildNtfs.unpinned	WARNING: no pinned SHA-256 for ntfs-3g %@; download integrity not verified.	AVISO: no hay SHA-256 fijado para ntfs-3g %@; no se verifica la integridad de la descarga.
 sh.buildFuse.noMacFuse	ERROR: macFUSE is not installed.	ERROR: macFUSE no está instalado.
 sh.buildFuse.installMacFuse	  brew install --cask macfuse (and approve the extension in System Settings)	  brew install --cask macfuse (y aprueba la extensión en Ajustes del Sistema)
 sh.buildFuse.noFuse3	ERROR: fuse3.pc was not found (incomplete macFUSE install?)	ERROR: no se encuentra fuse3.pc (¿instalación de macFUSE incompleta?)
@@ -92,6 +94,8 @@ sh.buildFuse.patchAlready	   (already applied)	   (ya aplicado)
 sh.buildFuse.patchApplied	   patch applied	   parche aplicado
 sh.buildFuse.missingFsOps	fs_ops was not found in fuse2fs.c	no se encontró fs_ops en fuse2fs.c
 sh.buildFuse.readOnlyPatch	==> Applying read-only patch (no metadata or journal writes)	==> Aplicando parche de solo lectura (sin escrituras de metadatos ni journal)
+sh.buildFuse.eucleanPatch	==> Applying EUCLEAN patch (macOS has no EUCLEAN; upstream fix 5a65782e)	==> Aplicando parche EUCLEAN (macOS no define EUCLEAN; arreglo upstream 5a65782e)
+sh.buildFuse.missingEuclean	a unique 'case EUCLEAN:' was not found	no se encontró un único 'case EUCLEAN:'
 sh.buildFuse.missingAnchor	a unique option-parsing site was not found	no se encontró un punto único de parseo de opciones
 sh.buildFuse.compilingIntel	==> Compiling x86_64 (configure runs its tests under Rosetta)	==> Compilando x86_64 (configure corre sus tests bajo Rosetta)
 sh.buildFuse.oldMacOS	ERROR: %@ (%@) requires macOS %@; rebuild with MACOSX_DEPLOYMENT_TARGET=13.0.	ERROR: %@ (%@) requiere macOS %@; recompila con MACOSX_DEPLOYMENT_TARGET=13.0.

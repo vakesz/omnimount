@@ -117,7 +117,7 @@ public enum Mounter {
             if !mounted { cleanupMountPoint(mountPoint, createdByUs: createdMountPoint) }
         }
 
-        // fuse2fs 1.47.3 puede recuperar el journal al abrir ext3/4, pero no
+        // fuse2fs 1.47.4 puede recuperar el journal al abrir ext3/4, pero no
         // usa el journal para proteger las escrituras posteriores. Conservamos
         // e2fsck -p como comprobación previa y reparación automática segura:
         // si requiere intervención (incluido reinicio), no se monta en escritura.

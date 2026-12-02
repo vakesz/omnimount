@@ -265,7 +265,7 @@ struct SetupView: View {
         installingFuseT = true
         // Resolver la última release en GitHub; si la API falla, caer a una
         // versión conocida y, en último término, abrir la página de releases.
-        let fallback = URL(string: "https://github.com/macos-fuse-t/fuse-t/releases/download/1.2.7/fuse-t-macos-installer-1.2.7.pkg")!
+        let fallback = URL(string: "https://github.com/macos-fuse-t/fuse-t/releases/download/1.2.9/fuse-t-macos-installer-1.2.9.pkg")!
         let api = URL(string: "https://api.github.com/repos/macos-fuse-t/fuse-t/releases/latest")!
         let resolve: (@escaping (URL) -> Void) -> Void = { done in
             URLSession.shared.dataTask(with: api) { data, _, _ in

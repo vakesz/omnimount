@@ -14,7 +14,7 @@ set -euo pipefail
 # shellcheck source=l10n.sh
 . "$(cd "$(dirname "$0")" && pwd)/l10n.sh"
 
-NTFS3G_VERSION="${NTFS3G_VERSION:-2026.7.7}"
+NTFS3G_VERSION="${NTFS3G_VERSION:-2026.11.30}"
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 VENDOR_BIN="${NTFS3G_OUTPUT_DIR:-$REPO_DIR/vendor/bin}"
 BUILD_DIR="${NTFS3G_BUILD_DIR:-${TMPDIR:-/tmp}/omnimount-ntfs3g-build}"
@@ -38,6 +38,22 @@ else
         rm -f "$TARBALL.part"
         curl -fL -o "$TARBALL.part" "https://tuxera.com/opensource/$(basename "$TARBALL")"
         mv "$TARBALL.part" "$TARBALL"
+    fi
+    # SHA-256 publicado en las notas de cada release
+    # (https://github.com/tuxera/ntfs-3g/releases/tag/<versión>).
+    case "$NTFS3G_VERSION" in
+    2026.11.30) EXPECTED_SHA256=ef7162b8a94dc1a718d6e1e035345ae5ab96e8fa662b08ffccf06dd46baded43 ;;
+    *) EXPECTED_SHA256="" ;;
+    esac
+    if [ -n "$EXPECTED_SHA256" ]; then
+        ACTUAL_SHA256="$(shasum -a 256 "$TARBALL" | awk '{print $1}')"
+        if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            rm -f "$TARBALL"
+            terr sh.buildNtfs.badChecksum "$TARBALL" "$EXPECTED_SHA256" "$ACTUAL_SHA256"
+            exit 1
+        fi
+    else
+        terr sh.buildNtfs.unpinned "$NTFS3G_VERSION"
     fi
     SRC="$BUILD_DIR/ntfs-3g-$NTFS3G_VERSION"
     rm -rf "$SRC"
