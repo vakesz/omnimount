@@ -513,4 +513,47 @@ final class MounterTests: XCTestCase {
         // Una carpeta normal no es un punto de montaje.
         XCTAssertNil(Mounter.fuseTMountPoint(directory.path))
     }
+
+    /// Todas las combinaciones de requisito de la herramienta y capas instaladas.
+    func testFuseRequirementDecisionForEveryCombination() {
+        enum Expected { case ok, needsFuseT, needsMacFUSE }
+        let cases: [(FuseRequirement, Bool, Bool, Expected)] = [
+            (.fuseT, true, true, .ok),
+            (.fuseT, true, false, .ok),
+            (.fuseT, false, true, .needsFuseT),
+            (.fuseT, false, false, .needsFuseT),
+            (.macFUSE, true, true, .ok),
+            (.macFUSE, true, false, .needsMacFUSE),
+            (.macFUSE, false, true, .ok),
+            (.macFUSE, false, false, .needsMacFUSE),
+            (.unspecified, true, true, .ok),
+            (.unspecified, true, false, .ok),
+            (.unspecified, false, true, .ok),
+            (.unspecified, false, false, .ok),
+        ]
+        for (requirement, fuseT, macFUSE, expected) in cases {
+            let label = "\(requirement) fuseT=\(fuseT) macFUSE=\(macFUSE)"
+            do {
+                try Mounter.checkFuseRequirement(requirement, fuseTInstalled: fuseT,
+                                                 macFUSEInstalled: macFUSE, tool: .ntfs3g)
+                XCTAssertEqual(String(describing: expected), String(describing: Expected.ok), label)
+            } catch MountError.fuseTRequired(let tool) {
+                XCTAssertEqual(tool, .ntfs3g, label)
+                XCTAssertEqual(String(describing: expected), String(describing: Expected.needsFuseT), label)
+            } catch MountError.macFUSERequired(let tool) {
+                XCTAssertEqual(tool, .ntfs3g, label)
+                XCTAssertEqual(String(describing: expected), String(describing: Expected.needsMacFUSE), label)
+            } catch {
+                XCTFail("\(label): \(error)")
+            }
+        }
+    }
+
+    func testFuseRequirementErrorsNameTheToolAndTheInstallCommand() {
+        let fuseT = MountError.fuseTRequired(.fuse2fs).errorDescription ?? ""
+        XCTAssertTrue(fuseT.contains("fuse2fs"), fuseT)
+        XCTAssertTrue(fuseT.contains("brew install --cask macos-fuse-t/cask/fuse-t"), fuseT)
+        let macFUSE = MountError.macFUSERequired(.ntfs3g).errorDescription ?? ""
+        XCTAssertTrue(macFUSE.contains("ntfs-3g"), macFUSE)
+    }
 }

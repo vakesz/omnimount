@@ -515,10 +515,15 @@ struct Doctor: ParsableCommand {
         }
         if d.fuseT {
             print(L10n.t("cli.doctor.fuseT"))
+        } else if d.needsFuseTButOnlyMacFUSE {
+            print(L10n.t("cli.doctor.macFuseNeedsFuseT"))
         } else if d.macFUSE {
             print(L10n.t("cli.doctor.macFuse"))
         } else {
             print(L10n.t("cli.doctor.noFuse"))
+        }
+        if d.needsMacFUSEButOnlyFuseT {
+            print(L10n.t("cli.doctor.toolsNeedMacFuse"))
         }
         line("fuse2fs (ext2/3/4)", d.fuse2fs, hint: L10n.t("cli.doctor.fuse2fsHint"))
         line("ntfs-3g (NTFS)", d.ntfs3g, hint: L10n.t("cli.doctor.ntfs3gHint"))

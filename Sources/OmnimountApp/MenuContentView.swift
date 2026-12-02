@@ -174,6 +174,12 @@ struct MenuContentView: View {
                 if !d.hasFuseLayer {
                     Label(L10n.t("app.menu.fuseMissing"), systemImage: "exclamationmark.triangle")
                 }
+                if d.needsFuseTButOnlyMacFUSE {
+                    Label(L10n.t("app.menu.fuseTNeeded"), systemImage: "exclamationmark.triangle")
+                }
+                if d.needsMacFUSEButOnlyFuseT {
+                    Label(L10n.t("app.menu.macFUSENeeded"), systemImage: "exclamationmark.triangle")
+                }
                 if d.fuse2fs == nil {
                     Label(L10n.t("app.menu.fuse2fsMissing"), systemImage: "exclamationmark.triangle")
                 }

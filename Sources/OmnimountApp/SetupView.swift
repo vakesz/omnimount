@@ -20,10 +20,16 @@ struct SetupView: View {
     @State private var helperOutdatedVersion: String?
     @State private var copiedCommand: String?
     @State private var setupNotice: String?
+    /// Resultado de la última instalación de FUSE-T, si no terminó bien.
+    @State private var fuseInstallError: String?
+    /// FUSE-T instalado, macFUSE no, y las herramientas en uso enlazan macFUSE.
+    @State private var toolsNeedMacFUSE = false
     @AppStorage("menuTextSize") private var menuTextSize = MenuTextSize.normal.rawValue
     @AppStorage("openInNewFinderWindow") private var openInNewFinderWindow = false
 
-    enum FuseLayer { case fuseT, macFUSE, none }
+    /// `.macFUSENeedsFuseT`: macFUSE instalado, FUSE-T no, y las
+    /// herramientas que usa la app enlazan FUSE-T.
+    enum FuseLayer { case fuseT, macFUSE, macFUSENeedsFuseT, none }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -37,7 +43,7 @@ struct SetupView: View {
                 .padding(.bottom, 10)
 
             stepRow(
-                done: fuseLayer != .none,
+                done: fuseLayerReady,
                 title: fuseLayerTitle,
                 detail: L10n.t("app.setup.fuseDetail"),
                 actionLabel: installingFuseT
@@ -45,6 +51,20 @@ struct SetupView: View {
                     : L10n.t("app.setup.installFuse"),
                 action: { installFuseT() }
             )
+
+            if toolsNeedMacFUSE {
+                Label(L10n.t("app.setup.toolsNeedMacFuse"), systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(.leading, 30)
+            }
+
+            if let fuseInstallError {
+                Label(fuseInstallError, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(.leading, 30)
+            }
 
             stepRow(
                 done: fuse2fsPath != nil,
@@ -177,8 +197,12 @@ struct SetupView: View {
         mountController.helper.state == .enabled && !helperReachable
     }
 
+    private var fuseLayerReady: Bool {
+        fuseLayer == .fuseT || fuseLayer == .macFUSE
+    }
+
     private var allDone: Bool {
-        fuseLayer != .none && fuse2fsPath != nil && ntfs3gPath != nil
+        fuseLayerReady && !toolsNeedMacFUSE && fuse2fsPath != nil && ntfs3gPath != nil
             && e2fsckPath != nil && mountController.helper.state == .enabled
             && helperReachable && helperHasFDA
     }
@@ -187,6 +211,7 @@ struct SetupView: View {
         switch fuseLayer {
         case .fuseT: return L10n.t("app.setup.fuseT")
         case .macFUSE: return L10n.t("app.setup.macFuse")
+        case .macFUSENeedsFuseT: return L10n.t("app.setup.macFuseNeedsFuseT")
         case .none: return L10n.t("app.setup.fuseNeeded")
         }
     }
@@ -260,46 +285,58 @@ struct SetupView: View {
     @State private var installingFuseT = false
 
     /// Descarga el pkg oficial de FUSE-T y lo instala con diálogo de admin.
+    /// El guion de FuseTInstaller comprueba la firma del paquete (Team ID de
+    /// FUSE-T) sobre una copia propia de root antes de instalarla.
     private func installFuseT() {
         guard !installingFuseT else { return }
         installingFuseT = true
-        // Resolver la última release en GitHub; si la API falla, caer a una
-        // versión conocida y, en último término, abrir la página de releases.
-        let fallback = URL(string: "https://github.com/macos-fuse-t/fuse-t/releases/download/1.2.9/fuse-t-macos-installer-1.2.9.pkg")!
-        let api = URL(string: "https://api.github.com/repos/macos-fuse-t/fuse-t/releases/latest")!
+        fuseInstallError = nil
+        // Resolver la última release en GitHub; si la API falla o no da un
+        // .pkg de las releases de FUSE-T, caer a una versión conocida y, en
+        // último término, abrir la página de releases.
         let resolve: (@escaping (URL) -> Void) -> Void = { done in
-            URLSession.shared.dataTask(with: api) { data, _, _ in
-                if let data,
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let assets = json["assets"] as? [[String: Any]],
-                   let pkg = assets.compactMap({ $0["browser_download_url"] as? String })
-                       .first(where: { $0.hasSuffix(".pkg") }),
-                   let url = URL(string: pkg) {
-                    done(url)
-                } else {
-                    done(fallback)
-                }
+            URLSession.shared.dataTask(with: FuseTInstaller.latestReleaseAPI) { data, _, _ in
+                done(data.flatMap(FuseTInstaller.pickAssetURL(fromReleaseJSON:))
+                     ?? FuseTInstaller.fallbackURL)
             }.resume()
         }
         resolve { url in
-        URLSession.shared.downloadTask(with: url) { temp, _, error in
-            guard let temp, error == nil else {
+        URLSession.shared.downloadTask(with: url) { temp, response, error in
+            let pkg = FileManager.default.temporaryDirectory.appendingPathComponent("fuse-t-installer.pkg")
+            var downloaded = false
+            if let temp, error == nil,
+               (response as? HTTPURLResponse)?.statusCode == 200 {
+                try? FileManager.default.removeItem(at: pkg)
+                downloaded = (try? FileManager.default.moveItem(at: temp, to: pkg)) != nil
+            }
+            guard downloaded else {
                 DispatchQueue.main.async {
                     installingFuseT = false
-                    NSWorkspace.shared.open(URL(string: "https://github.com/macos-fuse-t/fuse-t/releases/latest")!)
+                    NSWorkspace.shared.open(FuseTInstaller.latestReleasePage)
                 }
                 return
             }
-            let pkg = FileManager.default.temporaryDirectory.appendingPathComponent("fuse-t-installer.pkg")
-            try? FileManager.default.removeItem(at: pkg)
-            try? FileManager.default.moveItem(at: temp, to: pkg)
-            let script = "do shell script \"installer -pkg '\(pkg.path)' -target /\" with administrator privileges"
+            let script = FuseTInstaller.appleScript(packagePath: pkg.path)
             DispatchQueue.global().async {
-                let apple = NSAppleScript(source: script)
                 var errInfo: NSDictionary?
-                apple?.executeAndReturnError(&errInfo)
+                let result = NSAppleScript(source: script)?.executeAndReturnError(&errInfo)
+                try? FileManager.default.removeItem(at: pkg)
+                let number = (errInfo?[NSAppleScript.errorNumber] as? NSNumber)?.intValue
+                let detail = errInfo?[NSAppleScript.errorMessage] as? String
+                let outcome = FuseTInstaller.outcome(hadError: result == nil || errInfo != nil,
+                                                     errorNumber: number)
                 DispatchQueue.main.async {
                     installingFuseT = false
+                    switch outcome {
+                    case .installed, .cancelled:
+                        fuseInstallError = nil
+                    case .notVerified:
+                        fuseInstallError = L10n.t("app.setup.fuseInstallUnverified")
+                        NSWorkspace.shared.open(FuseTInstaller.latestReleasePage)
+                    case .failed:
+                        fuseInstallError = L10n.t("app.setup.fuseInstallFailed",
+                                                  detail ?? number.map(String.init) ?? "?")
+                    }
                     refresh()
                 }
             }
@@ -308,16 +345,23 @@ struct SetupView: View {
     }
 
     private func refresh() {
-        if ToolLocator.isFuseTInstalled {
+        // El diagnóstico usa las mismas herramientas que la app (ToolLocator.find)
+        // y lee qué capa FUSE enlaza cada una.
+        let d = ToolLocator.diagnose()
+        if d.fuseT {
             fuseLayer = .fuseT
-        } else if ToolLocator.isMacFUSEInstalled {
+            fuseInstallError = nil
+        } else if d.needsFuseTButOnlyMacFUSE {
+            fuseLayer = .macFUSENeedsFuseT
+        } else if d.macFUSE {
             fuseLayer = .macFUSE
         } else {
             fuseLayer = .none
         }
-        fuse2fsPath = ToolLocator.find(.fuse2fs)
-        ntfs3gPath = ToolLocator.find(.ntfs3g)
-        e2fsckPath = ToolLocator.find(.e2fsck)
+        toolsNeedMacFUSE = d.needsMacFUSEButOnlyFuseT
+        fuse2fsPath = d.fuse2fs
+        ntfs3gPath = d.ntfs3g
+        e2fsckPath = d.e2fsck
 
         mountController.helper.refreshState()
         if mountController.helper.state == .enabled {

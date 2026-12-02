@@ -3,6 +3,10 @@ import Foundation
 public enum MountError: Error, LocalizedError {
     case notRoot
     case macFUSEMissing
+    /// La herramienta enlaza FUSE-T y FUSE-T no está instalado.
+    case fuseTRequired(ExternalTool)
+    /// La herramienta enlaza macFUSE y macFUSE no está instalado.
+    case macFUSERequired(ExternalTool)
     case toolMissing(ExternalTool)
     case unsupportedFilesystem(DetectedFilesystem)
     case mountFailed(tool: String, stderr: String)
@@ -19,6 +23,10 @@ public enum MountError: Error, LocalizedError {
             return L10n.t("error.mount.notRoot")
         case .macFUSEMissing:
             return L10n.t("error.mount.noFuse")
+        case .fuseTRequired(let tool):
+            return L10n.t("error.mount.needsFuseT", tool.rawValue)
+        case .macFUSERequired(let tool):
+            return L10n.t("error.mount.needsMacFuse", tool.rawValue)
         case .toolMissing(let tool):
             return L10n.t("error.mount.toolMissing", tool.rawValue)
         case .unsupportedFilesystem(let fs):
@@ -107,6 +115,12 @@ public enum Mounter {
         default: throw MountError.unsupportedFilesystem(detection.filesystem)
         }
         guard let toolPath = ToolLocator.find(tool) else { throw MountError.toolMissing(tool) }
+        // Las herramientas empaquetadas enlazan FUSE-T; las de Homebrew
+        // pueden enlazar macFUSE. Con la otra capa, dyld no carga la herramienta.
+        try checkFuseRequirement(ToolLocator.fuseRequirement(ofToolAt: toolPath),
+                                 fuseTInstalled: ToolLocator.isFuseTInstalled,
+                                 macFUSEInstalled: ToolLocator.isMacFUSEInstalled,
+                                 tool: tool)
 
         try ensureDeviceNotMounted(devicePath: partition.devicePath)
 
@@ -164,6 +178,22 @@ public enum Mounter {
             backend: toolPath,
             readOnly: isMountReadOnly(mountPoint)
         )
+    }
+
+    /// Error si la capa FUSE que enlaza `tool` no está instalada. Con
+    /// `.unspecified` no se exige ninguna capa concreta: la comprobación de
+    /// que hay alguna capa FUSE se hace antes.
+    static func checkFuseRequirement(_ requirement: FuseRequirement,
+                                     fuseTInstalled: Bool, macFUSEInstalled: Bool,
+                                     tool: ExternalTool) throws {
+        switch requirement {
+        case .fuseT where !fuseTInstalled:
+            throw MountError.fuseTRequired(tool)
+        case .macFUSE where !macFUSEInstalled:
+            throw MountError.macFUSERequired(tool)
+        default:
+            return
+        }
     }
 
     /// e2fsck usa una máscara de condiciones: solo 0 (limpio) y 1 (corregido)

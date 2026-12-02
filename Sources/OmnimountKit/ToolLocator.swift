@@ -228,6 +228,17 @@ public enum ToolLocator {
         FileManager.default.fileExists(atPath: "/usr/local/lib/libfuse-t.dylib")
     }
 
+    /// Capa FUSE que necesita el ejecutable en `path` según las bibliotecas
+    /// que enlaza. Resuelve los enlaces simbólicos (p. ej. /opt/homebrew/bin
+    /// apunta al Cellar) y lee solo los comandos de carga. `.unspecified` si
+    /// no se puede leer.
+    public static func fuseRequirement(ofToolAt path: String) -> FuseRequirement {
+        guard let resolved = realpath(path, nil) else { return .unspecified }
+        defer { free(resolved) }
+        let names = MachODylibs.installNames(atPath: String(cString: resolved)) ?? []
+        return FuseRequirement.classify(installNames: names)
+    }
+
     public struct Diagnosis: Sendable {
         public let macFUSE: Bool
         public let fuseT: Bool
@@ -235,20 +246,64 @@ public enum ToolLocator {
         public let ntfs3g: String?
         public let e2fsck: String?
         public let ntfsfix: String?
+        /// Capa FUSE que necesita el fuse2fs encontrado (`.unspecified` sin él).
+        public let fuse2fsRequirement: FuseRequirement
+        /// Capa FUSE que necesita el ntfs-3g encontrado (`.unspecified` sin él).
+        public let ntfs3gRequirement: FuseRequirement
+
+        init(macFUSE: Bool, fuseT: Bool, fuse2fs: String?, ntfs3g: String?,
+             e2fsck: String?, ntfsfix: String?,
+             fuse2fsRequirement: FuseRequirement = .unspecified,
+             ntfs3gRequirement: FuseRequirement = .unspecified) {
+            self.macFUSE = macFUSE
+            self.fuseT = fuseT
+            self.fuse2fs = fuse2fs
+            self.ntfs3g = ntfs3g
+            self.e2fsck = e2fsck
+            self.ntfsfix = ntfsfix
+            self.fuse2fsRequirement = fuse2fsRequirement
+            self.ntfs3gRequirement = ntfs3gRequirement
+        }
 
         public var hasFuseLayer: Bool { macFUSE || fuseT }
-        public var canMountExt: Bool { hasFuseLayer && fuse2fs != nil }
-        public var canMountNTFS: Bool { hasFuseLayer && ntfs3g != nil }
+        public var canMountExt: Bool {
+            hasFuseLayer && fuse2fs != nil
+                && fuse2fsRequirement.isSatisfied(fuseTInstalled: fuseT, macFUSEInstalled: macFUSE)
+        }
+        public var canMountNTFS: Bool {
+            hasFuseLayer && ntfs3g != nil
+                && ntfs3gRequirement.isSatisfied(fuseTInstalled: fuseT, macFUSEInstalled: macFUSE)
+        }
+
+        /// macFUSE instalado, FUSE-T no, y alguna herramienta encontrada
+        /// (fuse2fs o ntfs-3g) enlaza FUSE-T.
+        public var needsFuseTButOnlyMacFUSE: Bool {
+            guard macFUSE, !fuseT else { return false }
+            return (fuse2fs != nil && fuse2fsRequirement == .fuseT)
+                || (ntfs3g != nil && ntfs3gRequirement == .fuseT)
+        }
+
+        /// FUSE-T instalado, macFUSE no, y alguna herramienta encontrada
+        /// (fuse2fs o ntfs-3g) enlaza macFUSE.
+        public var needsMacFUSEButOnlyFuseT: Bool {
+            guard fuseT, !macFUSE else { return false }
+            return (fuse2fs != nil && fuse2fsRequirement == .macFUSE)
+                || (ntfs3g != nil && ntfs3gRequirement == .macFUSE)
+        }
     }
 
     public static func diagnose() -> Diagnosis {
-        Diagnosis(
+        let fuse2fs = find(.fuse2fs)
+        let ntfs3g = find(.ntfs3g)
+        return Diagnosis(
             macFUSE: isMacFUSEInstalled,
             fuseT: isFuseTInstalled,
-            fuse2fs: find(.fuse2fs),
-            ntfs3g: find(.ntfs3g),
+            fuse2fs: fuse2fs,
+            ntfs3g: ntfs3g,
             e2fsck: find(.e2fsck),
-            ntfsfix: find(.ntfsfix)
+            ntfsfix: find(.ntfsfix),
+            fuse2fsRequirement: fuse2fs.map(fuseRequirement(ofToolAt:)) ?? .unspecified,
+            ntfs3gRequirement: ntfs3g.map(fuseRequirement(ofToolAt:)) ?? .unspecified
         )
     }
 }
